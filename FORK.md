@@ -15,6 +15,11 @@ Attribute WebUI sessions to the authenticated user.
   token subject) into the auth session (`auth_type="oidc"`), and
   `/api/auth/status` reports `user` for OIDC sessions the same way it does
   for trusted-header logins.
+- Optional hosted-domain restriction: `webui_oidc.hd` /
+  `HERMES_WEBUI_OIDC_HD` adds the `hd` parameter to the authorization
+  request, so Google returns the `hd` claim in the ID token (required for
+  `allow_claim: hd` domain gating) and the account chooser stays scoped to
+  the Workspace domain.
 - `/api/session/new` records the authenticated username on the session
   (`Session.created_by`, persisted in the sidecar; `null` for password /
   no-auth deployments).

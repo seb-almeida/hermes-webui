@@ -6,6 +6,7 @@ Covers the OIDC identity capture (auth session + ``/api/auth/status``), the
 """
 import io
 import json
+import urllib.parse
 from collections import OrderedDict
 from types import SimpleNamespace
 
@@ -281,3 +282,56 @@ def test_sync_session_identity_stamps_the_row_on_the_installed_agent(tmp_path, m
     else:
         # Legacy SessionDB verb: row exists; identity kwargs are unsupported.
         assert row["user_id"] is None
+
+
+# ── OIDC hosted-domain parameter ────────────────────────────────────────────
+
+
+def test_oidc_authorize_sends_the_hd_parameter_when_configured(monkeypatch):
+    import api.auth_oidc as auth_oidc
+
+    monkeypatch.setenv("HERMES_WEBUI_OIDC_ISSUER", "https://idp.example")
+    monkeypatch.setenv("HERMES_WEBUI_OIDC_CLIENT_ID", "webui-client")
+    monkeypatch.setenv("HERMES_WEBUI_OIDC_ALLOW_CLAIM", "hd")
+    monkeypatch.setenv("HERMES_WEBUI_OIDC_ALLOW_VALUES", "westy.com.br")
+    monkeypatch.setenv("HERMES_WEBUI_OIDC_HD", "westy.com.br")
+    monkeypatch.setattr(
+        auth_oidc,
+        "_get_discovery_document",
+        lambda issuer: {
+            "issuer": issuer,
+            "authorization_endpoint": "https://idp.example/authorize",
+        },
+    )
+
+    url = auth_oidc.build_authorization_redirect("http://localhost:8787")
+
+    params = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    assert params["hd"] == ["westy.com.br"]
+    assert params["redirect_uri"] == [
+        "http://localhost:8787/api/auth/oidc/callback"
+    ]
+    assert params["response_type"] == ["code"]
+
+
+def test_oidc_authorize_omits_hd_when_not_configured(monkeypatch):
+    import api.auth_oidc as auth_oidc
+
+    monkeypatch.setenv("HERMES_WEBUI_OIDC_ISSUER", "https://idp.example")
+    monkeypatch.setenv("HERMES_WEBUI_OIDC_CLIENT_ID", "webui-client")
+    monkeypatch.setenv("HERMES_WEBUI_OIDC_ALLOW_CLAIM", "email")
+    monkeypatch.setenv("HERMES_WEBUI_OIDC_ALLOW_VALUES", "seb.almeida@westy.com.br")
+    monkeypatch.delenv("HERMES_WEBUI_OIDC_HD", raising=False)
+    monkeypatch.setattr(
+        auth_oidc,
+        "_get_discovery_document",
+        lambda issuer: {
+            "issuer": issuer,
+            "authorization_endpoint": "https://idp.example/authorize",
+        },
+    )
+
+    url = auth_oidc.build_authorization_redirect("http://localhost:8787")
+
+    params = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    assert "hd" not in params

@@ -108,6 +108,11 @@ def build_authorization_redirect(
         "code_challenge": challenge,
         "code_challenge_method": "S256",
     }
+    # Westy fork: restrict the account chooser to the Workspace domain and
+    # guarantee the ``hd`` claim in the ID token for `allow_claim` gating.
+    hd = str(cfg.get("hd") or "").strip()
+    if hd:
+        params["hd"] = hd
     return authorization_endpoint + "?" + urllib.parse.urlencode(params)
 
 
@@ -204,6 +209,10 @@ def _resolve_oidc_config() -> dict[str, Any]:
         "scopes": scopes,
         "allow_claim": str(pick("allow_claim", "HERMES_WEBUI_OIDC_ALLOW_CLAIM") or "").strip(),
         "allow_values": allow_values,
+        # Westy fork: optional hosted-domain hint. Google only returns the
+        # ``hd`` claim when the authorization request carries the parameter,
+        # so `allow_claim: hd` domain gating depends on this value.
+        "hd": str(pick("hd", "HERMES_WEBUI_OIDC_HD") or "").strip(),
         "token_auth_method": _normalize_token_auth_method(
             pick("token_auth_method", "HERMES_WEBUI_OIDC_TOKEN_AUTH_METHOD")
         ),
