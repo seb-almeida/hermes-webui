@@ -126,7 +126,13 @@ def test_oidc_callback_exchanges_code_and_sets_existing_session_cookie(monkeypat
         "api.auth_oidc.complete_authorization_code_flow",
         fake_complete_authorization_code_flow,
     )
-    monkeypatch.setattr(auth, "create_session", lambda: "session-token.signature")
+    captured_session = {}
+
+    def fake_create_session(**kwargs):
+        captured_session.update(kwargs)
+        return "session-token.signature"
+
+    monkeypatch.setattr(auth, "create_session", fake_create_session)
 
     handler = RouteFakeHandler()
     routes.handle_get(
@@ -148,6 +154,9 @@ def test_oidc_callback_exchanges_code_and_sets_existing_session_cookie(monkeypat
     assert len(cookie_headers) == 1
     assert auth.COOKIE_NAME in cookie_headers[0]
     assert "session-token.signature" in cookie_headers[0]
+    # Westy fork: the validated identity is carried onto the auth session
+    # (no email/subject in this fake flow, so the username is None).
+    assert captured_session == {"auth_type": "oidc", "username": None}
 
 
 def test_oidc_callback_rejects_invalid_state_without_setting_session_cookie(monkeypatch):

@@ -18561,7 +18561,11 @@ def handle_get(handler, parsed) -> bool:
             return j(handler, {"error": str(exc)}, status=404)
         except OIDCAuthError as exc:
             return j(handler, {"error": str(exc)}, status=exc.status_code)
-        cookie_val = create_session()
+        # Westy fork: carry the validated OIDC identity (email when present,
+        # else the token subject) onto the auth session so WebUI sessions can
+        # be attributed to their creator, mirroring trusted-header logins.
+        _oidc_username = str(result.get("email") or result.get("subject") or "").strip() or None
+        cookie_val = create_session(auth_type="oidc", username=_oidc_username)
         handler.send_response(302)
         handler.send_header(
             "Location",
@@ -18617,7 +18621,7 @@ def handle_get(handler, parsed) -> bool:
         }
         if is_trusted_auth_enabled() or (session_info and session_info.get("auth_type") == "trusted"):
             payload["trusted_auth_enabled"] = True
-        if session_info and session_info.get("auth_type") == "trusted":
+        if session_info and session_info.get("auth_type") in ("trusted", "oidc"):
             payload["auth_type"] = session_info.get("auth_type")
             payload["user"] = session_info.get("username")
             payload["bound_profile"] = session_info.get("bound_profile")
@@ -20780,6 +20784,17 @@ def handle_post(handler, parsed) -> bool:
                 if _register_background_commit_thread(t):
                     t.start()
         _sn_t4 = time.monotonic()
+        # Westy fork: record the authenticated creator on the session. OIDC and
+        # trusted-header logins carry a username on the auth session; password
+        # and no-auth deployments carry none (created_by stays None). Resolved
+        # here, on the request thread, because the streaming worker that
+        # mirrors it into state.db has no request context.
+        try:
+            from api.auth import ensure_trusted_auth_session
+            _auth_session_info = ensure_trusted_auth_session(handler)
+        except Exception:
+            _auth_session_info = None
+        _created_by = str((_auth_session_info or {}).get("username") or "").strip() or None
         s = new_session(
             workspace=workspace,
             model=model,
@@ -20788,6 +20803,7 @@ def handle_post(handler, parsed) -> bool:
             project_id=body.get("project_id") or None,
             worktree_info=worktree_info,
             enabled_toolsets=enabled_toolsets,
+            created_by=_created_by,
         )
         _sn_t5 = time.monotonic()
         if worktree_info:

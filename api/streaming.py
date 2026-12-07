@@ -17092,6 +17092,21 @@ def _run_agent_streaming(
             _run_conversation_projected_history = _agent_replay_settle_projection(
                 _run_conversation_kwargs.get("conversation_history") or []
             )
+            # Westy fork: attribute this session to its authenticated creator in
+            # state.db BEFORE the Agent's first write — the Agent store fills
+            # ``user_id`` only on the row's first insert, so a write landing
+            # first could never be backfilled. No-op without a login identity
+            # and skipped for ephemeral (/btw) turns, which must not persist.
+            if not ephemeral:
+                try:
+                    from api.state_sync import sync_session_identity
+                    sync_session_identity(
+                        s.session_id,
+                        user=getattr(s, 'created_by', None),
+                        profile=getattr(s, 'profile', None),
+                    )
+                except Exception:
+                    logger.debug("Failed to sync session identity for %s", s.session_id, exc_info=True)
             result = agent.run_conversation(**_run_conversation_kwargs)
             _remember_pending_steer_result(result)
             # #7237 review round-N+1 residual (nesquena-hermes, 2026-09-28):

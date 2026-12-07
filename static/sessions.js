@@ -11600,6 +11600,18 @@ function renderSessionListFromCache(){
       chip.dataset.sourceKey=_sourceKeyForSession(s)||'cli';
       titleRow.appendChild(chip);
     }
+    if(s.created_by){
+      // Westy fork: show the authenticated creator (email local part; the
+      // full address rides the tooltip).
+      const userChip=document.createElement('span');
+      userChip.className='session-source-chip session-user-chip';
+      const _creatorText=String(s.created_by);
+      const _atIdx=_creatorText.indexOf('@');
+      userChip.textContent=_atIdx>0?_creatorText.slice(0,_atIdx):_creatorText;
+      userChip.title=_creatorText;
+      userChip.dataset.sourceKey='user';
+      titleRow.appendChild(userChip);
+    }
     titleRow.appendChild(ts);
     sessionText.appendChild(titleRow);
     if(density==='detailed'){

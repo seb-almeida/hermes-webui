@@ -1910,6 +1910,7 @@ class Session:
                  worktree_created_at=None,
                  enabled_toolsets=None,
                  composer_draft=None,
+                 created_by=None,
                  anchor_activity_scenes=None,
                  process_wakeup_pause=None,
                  share_token=None,
@@ -1982,6 +1983,11 @@ class Session:
         self.pending_attachments = pending_attachments or []
         self.pending_started_at = pending_started_at
         self.pending_user_source = pending_user_source
+        # Westy fork: the authenticated WebUI user that created this session
+        # (the email for OIDC logins); None for password/no-auth deployments.
+        # Persisted via METADATA_FIELDS, mirrored onto the state.db row by
+        # api.state_sync, and shown as a chip in the sidebar.
+        self.created_by = str(created_by).strip() or None if created_by else None
         # Exact start timestamp of the transcript row the CURRENT pending hidden
         # wakeup materialised into (#7882 cap follow-up). The eager checkpoint
         # stamps it at the point of intent; ``save`` re-validates it against the
@@ -2232,7 +2238,7 @@ class Session:
         # Fields are listed in the order they should appear in the JSON file.
         METADATA_FIELDS = [
             'session_id', 'title', 'workspace', 'created_workspace', 'model', 'model_provider', 'reasoning_effort', 'model_explicit_pick_signature', 'created_at', 'updated_at',
-            'pinned', 'archived', 'project_id', 'profile',
+            'pinned', 'archived', 'project_id', 'profile', 'created_by',
             'input_tokens', 'output_tokens', 'estimated_cost',
             'cache_read_tokens', 'cache_write_tokens',
             'personality', 'active_stream_id',
@@ -3013,6 +3019,9 @@ class Session:
             'raw_source': self.raw_source,
             'session_source': self.session_source,
             'source_label': self.source_label,
+            # Westy fork: authenticated creator of the session (None when the
+            # deployment has no per-user login). Drives the sidebar chip.
+            'created_by': getattr(self, 'created_by', None),
             'read_only': self.read_only,
             'enabled_toolsets': self.enabled_toolsets,
             'composer_draft': self.composer_draft if isinstance(self.composer_draft, dict) else {},
@@ -8013,7 +8022,7 @@ def _profile_default_reasoning_effort(profile=None):
         return None
 
 
-def new_session(workspace=None, model=None, profile=None, model_provider=None, project_id=None, worktree_info=None, enabled_toolsets=None):
+def new_session(workspace=None, model=None, profile=None, model_provider=None, project_id=None, worktree_info=None, enabled_toolsets=None, created_by=None):
     """Create a new in-memory session.
 
     The session lives in the SESSIONS dict only — no disk write happens until
@@ -8068,6 +8077,7 @@ def new_session(workspace=None, model=None, profile=None, model_provider=None, p
         worktree_repo_root=wt.get('repo_root') if wt else None,
         worktree_created_at=wt.get('created_at') if wt else None,
         enabled_toolsets=enabled_toolsets,
+        created_by=created_by,
     )
     # #4985: defensive — auto-generated uuids don't collide with the
     # tombstone, but if a future caller ever passes an explicit id that

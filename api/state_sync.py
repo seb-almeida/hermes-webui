@@ -84,11 +84,18 @@ class _StoreStateDB:
         record = self._handle.sessions.get(session_id)
         return None if record is None else record.as_session_row()
 
-    def ensure_session(self, session_id, source="unknown", model=None):
+    def ensure_session(self, session_id, source="unknown", model=None, user_id=None,
+                       display_name=None, origin=None):
         from persistence.conversation.sessions import NewSession
 
         # An upsert like the old verb: an existing row keeps every column already set.
-        return self._handle.sessions.create(NewSession(session_id=session_id, source=source, model=model))
+        # ``user_id`` is the exception the store enforces itself: it is written only
+        # by a row's FIRST insert and never updated later, which is why
+        # ``sync_session_identity`` runs before the Agent's first write.
+        return self._handle.sessions.create(NewSession(
+            session_id=session_id, source=source, model=model,
+            user_id=user_id, display_name=display_name, origin=origin,
+        ))
 
     def update_session_cwd(self, session_id, cwd, git_branch=None, git_repo_root=None):
         return self._handle.sessions.update_cwd(session_id, cwd, git_branch, git_repo_root)
@@ -224,6 +231,75 @@ def sync_session_start(session_id: str, model=None, profile: Optional[str] = Non
         )
     except Exception:
         _log_sync_failure("session start sync", session_id)
+    finally:
+        try:
+            db.close()
+        except Exception:
+            logger.debug("Failed to close state.db")
+
+
+def _ensure_session_with_identity(db, session_id: str, *, source: str, user_id: str,
+                                  display_name: str, origin) -> None:
+    """``ensure_session`` with identity kwargs, tolerant of older Agent verbs.
+
+    Older Agents' ``SessionDB.ensure_session(session_id, source, model)`` does
+    not accept identity kwargs; the TypeError fallback keeps row creation
+    working there (without the identity), so the stamp is additive on current
+    Agents and a no-op on legacy ones.
+    """
+    try:
+        db.ensure_session(
+            session_id=session_id,
+            source=source,
+            user_id=user_id,
+            display_name=display_name,
+            origin=origin,
+        )
+    except TypeError:
+        db.ensure_session(session_id=session_id, source=source)
+
+
+def sync_session_identity(session_id: str, user: Optional[str] = None,
+                          profile: Optional[str] = None) -> None:
+    """Stamp the authenticated creator onto the session's state.db row.
+
+    WebUI sessions created under an authenticated login carry the login's
+    username (the email for OIDC) as ``Session.created_by``. The Agent store
+    fills ``user_id`` only on a row's FIRST insert — its upsert never updates
+    ``user_id`` later — so the streaming path calls this BEFORE the Agent's
+    first write for the session. A no-op without a username: no row is
+    created just for the stamp. Not gated by ``sync_to_insights`` (the
+    identity belongs on the row the Agent writes regardless of that setting,
+    like ``sync_session_cwd``).
+
+    ``display_name`` and ``origin_json`` coalesce-fill when NULL, so a row an
+    earlier writer already created keeps whatever those columns hold.
+    """
+    user = str(user or "").strip()
+    if not session_id or not user:
+        return
+    db = _get_state_db(profile=profile or "default")
+    if not db:
+        return
+    try:
+        _ensure_session_with_identity(
+            db,
+            session_id,
+            source='webui',
+            user_id=user,
+            display_name=user,
+            origin={
+                "platform": "webui",
+                "chat_id": None,
+                "chat_name": None,
+                "chat_type": "dm",
+                "user_id": user,
+                "user_name": user,
+                "thread_id": None,
+            },
+        )
+    except Exception:
+        _log_sync_failure("session identity sync", session_id)
     finally:
         try:
             db.close()
